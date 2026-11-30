@@ -12,27 +12,73 @@ use App\Models\Lowongan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
+/**
+ * Class SpkCalculationService
+ *
+ * Service untuk melakukan perhitungan Sistem Pendukung Keputusan (SPK)
+ * Mengimplementasikan dua metode: SAW (Simple Additive Weighting) dan TOPSIS
+ */
 class SpkCalculationService
 {
+    /**
+     *Kumpulan kriteria aktif
+     */
     protected $kriterias;
+
+    /**
+     *Matriks nilai mentah dari setiap alternatif
+     */
     protected $matrixNilai;
+
+    /**
+     * Matriks hasil normalisasi
+     */
     protected $matrixNormalisasi;
+
+    /**
+     * Matriks hasil pembobotan
+     */
     protected $matrixTerbobot;
 
+    /**
+     * Konstruktor service
+     * Mengambil semua kriteria yang aktif dan diurutkan berdasarkan ID
+     */
     public function __construct()
     {
         $this->kriterias = Kriteria::where('is_active', true)->orderBy('id')->get();
     }
 
+    /**
+     * ============================================
+     * METODE SAW (Simple Additive Weighting)
+     * ============================================
+     * Metode yang bekerja dengan menjumlahkan hasil perkalian
+     * antara nilai kriteria yang telah dinormalisasi dengan bobot preferensi
+     */
+
+    /**
+     * Melakukan perhitungan metode SAW untuk lowongan tertentu
+     *
+     * Langkah-langkah:
+     * 1. Mengambil semua pelamar untuk lowongan tersebut
+     * 2. Membangun matriks keputusan dari nilai setiap kriteria
+     * 3. Menentukan nilai maksimum dan minimum setiap kriteria
+     * 4. Melakukan normalisasi matriks (benefit: bagi max, cost: min bagi nilai)
+     * 5. Menghitung nilai preferensi (total terbobot)
+     * 6. Mengurutkan dan menyimpan hasil ranking
+     */
     public function hitungSAW($lowonganId)
     {
         try {
             DB::beginTransaction();
 
+            // 1. Ambil semua pelamar untuk lowongan ini
             $pelamars = Pelamar::whereHas('pelamarTahapan', function ($q) use ($lowonganId) {
                 $q->where('lowongan_id', $lowonganId);
             })->get();
 
+            // Validasi: apakah ada pelamar?
             if ($pelamars->isEmpty()) {
                 return [
                     'success' => false,
@@ -40,11 +86,14 @@ class SpkCalculationService
                 ];
             }
 
+            // Ambil data lowongan untuk mengetahui slot yang tersedia
             $lowongan = Lowongan::find($lowonganId);
             $slot = $lowongan ? $lowongan->slot : 1;
 
+            // Hitung total bobot untuk normalisasi bobot
             $totalBobot = $this->kriterias->sum('bobot');
 
+            // 2. Bangun matriks keputusan
             $matrix = [];
 
             foreach ($pelamars as $pelamar) {
@@ -64,6 +113,7 @@ class SpkCalculationService
                 }
             }
 
+            // 3. Tentukan nilai maksimum dan minimum setiap kriteria
             $maxValues = [];
             $minValues = [];
 
@@ -78,6 +128,7 @@ class SpkCalculationService
                 $minValues[$kriteria->id] = min($nilaiKriteria);
             }
 
+            // 4-5. Normalisasi dan hitung nilai preferensi
             $hasilPerhitungan = [];
 
             foreach ($pelamars as $pelamar) {
@@ -87,6 +138,7 @@ class SpkCalculationService
                 foreach ($this->kriterias as $kriteria) {
                     $nilai = $matrix[$pelamar->id][$kriteria->id];
 
+                    // Normalisasi: benefit = nilai/max, cost = min/nilai
                     if ($kriteria->atribut == 'benefit') {
                         $normalisasi = $maxValues[$kriteria->id] > 0
                             ? $nilai / $maxValues[$kriteria->id]
@@ -97,10 +149,12 @@ class SpkCalculationService
                             : 0;
                     }
 
+                    // Normalisasi bobot dan hitung nilai terbobot
                     $bobotNormalisasi = $kriteria->bobot / $totalBobot;
                     $nilaiTerbobot = $normalisasi * $bobotNormalisasi;
                     $nilaiTotal += $nilaiTerbobot;
 
+                    // Simpan detail untuk setiap kriteria
                     $detailPerhitungan[$kriteria->kode_kriteria] = [
                         'nama_kriteria' => $kriteria->nama_kriteria,
                         'atribut' => $kriteria->atribut,
@@ -119,13 +173,16 @@ class SpkCalculationService
                 ];
             }
 
+            // 6. Urutkan dari nilai tertinggi ke terendah
             usort($hasilPerhitungan, function ($a, $b) {
                 return $b['nilai_saw'] <=> $a['nilai_saw'];
             });
 
+            // Simpan hasil ranking ke database
             foreach ($hasilPerhitungan as $index => $hasil) {
                 $ranking = $index + 1;
 
+                // Tentukan status rekomendasi berdasarkan slot
                 if ($ranking <= $slot) {
                     $statusRekomendasi = 'rekomendasi';
                 } elseif ($ranking <= ($slot * 2)) {
@@ -165,11 +222,32 @@ class SpkCalculationService
         }
     }
 
+    /**
+     * ============================================
+     * METODE TOPSIS
+     * ============================================
+     * Metode yang memilih alternatif berdasarkan jarak terpendek
+     * ke solusi ideal positif dan jarak terjauh dari solusi ideal negatif
+     */
+
+    /**
+     * Melakukan perhitungan metode TOPSIS untuk lowongan tertentu
+     *
+     * Langkah-langkah:
+     * 1. Membangun matriks keputusan
+     * 2. Normalisasi matriks (Euclidean norm)
+     * 3. Pembobotan matriks ternormalisasi
+     * 4. Menentukan solusi ideal positif (A+) dan negatif (A-)
+     * 5. Menghitung jarak Euclidean ke solusi ideal
+     * 6. Menghitung nilai preferensi (kedekatan relatif)
+     * 7. Mengurutkan dan menyimpan hasil ranking
+     */
     public function hitungTOPSIS($lowonganId)
     {
         try {
             DB::beginTransaction();
 
+            // 1. Ambil semua pelamar untuk lowongan ini
             $pelamars = Pelamar::whereHas('pelamarTahapan', function ($q) use ($lowonganId) {
                 $q->where('lowongan_id', $lowonganId);
             })->get();
@@ -188,6 +266,7 @@ class SpkCalculationService
                 return ['success' => false, 'message' => 'Data alternatif atau kriteria tidak tersedia'];
             }
 
+            // 1. Bangun matriks keputusan
             $this->matrixNilai = array_fill(0, $jumlahAlternatif, array_fill(0, $jumlahKriteria, 0));
 
             foreach ($pelamars as $i => $pelamar) {
@@ -201,13 +280,22 @@ class SpkCalculationService
                 }
             }
 
+            // 2. Normalisasi matriks (Euclidean norm)
             $this->normalisasiMatrixTOPSIS($jumlahAlternatif, $jumlahKriteria);
+
+            // 3. Pembobotan matriks ternormalisasi
             $this->hitungMatrixTerbobot($jumlahAlternatif, $jumlahKriteria);
 
+            // 4. Tentukan solusi ideal positif dan negatif
             $solusiIdeal = $this->hitungSolusiIdeal($jumlahKriteria);
+
+            // 5. Hitung jarak ke solusi ideal
             $jarak = $this->hitungJarakSolusi($jumlahAlternatif, $jumlahKriteria, $solusiIdeal);
+
+            // 6. Hitung nilai preferensi
             $nilaiPreferensi = $this->hitungNilaiPreferensi($jumlahAlternatif, $jarak);
 
+            // Siapkan data hasil perhitungan
             $hasilPerhitungan = [];
 
             $solusiPositifArray = [];
@@ -242,10 +330,12 @@ class SpkCalculationService
                 ];
             }
 
+            // 7. Urutkan dari nilai preferensi tertinggi ke terendah
             usort($hasilPerhitungan, function ($a, $b) {
                 return $b['nilai_topsis'] <=> $a['nilai_topsis'];
             });
 
+            // Simpan hasil ranking ke database
             foreach ($hasilPerhitungan as $index => $hasil) {
                 $ranking = $index + 1;
 
@@ -291,17 +381,29 @@ class SpkCalculationService
         }
     }
 
+    /**
+     * ============================================
+     * FUNGSI PEMBANTU TOPSIS
+     * ============================================
+     */
+
+    /**
+     * Melakukan normalisasi matriks menggunakan metode Euclidean norm
+     * Rumus: r_ij = x_ij / sqrt(sum(x_ij^2))
+     */
     private function normalisasiMatrixTOPSIS($jumlahAlternatif, $jumlahKriteria)
     {
         $this->matrixNormalisasi = array_fill(0, $jumlahAlternatif, array_fill(0, $jumlahKriteria, 0));
 
         for ($j = 0; $j < $jumlahKriteria; $j++) {
+            // Hitung akar dari jumlah kuadrat
             $jumlahKuadrat = 0;
             for ($i = 0; $i < $jumlahAlternatif; $i++) {
                 $jumlahKuadrat += pow($this->matrixNilai[$i][$j], 2);
             }
             $akarJumlahKuadrat = sqrt($jumlahKuadrat);
 
+            // Normalisasi: bagi setiap nilai dengan akar jumlah kuadrat
             for ($i = 0; $i < $jumlahAlternatif; $i++) {
                 if ($akarJumlahKuadrat != 0) {
                     $this->matrixNormalisasi[$i][$j] = $this->matrixNilai[$i][$j] / $akarJumlahKuadrat;
@@ -312,8 +414,13 @@ class SpkCalculationService
         }
     }
 
+    /**
+     * Menghitung matriks terbobot dengan mengalikan nilai normalisasi dengan bobot
+     * Rumus: v_ij = w_j * r_ij
+     */
     private function hitungMatrixTerbobot($jumlahAlternatif, $jumlahKriteria)
     {
+        // Normalisasi bobot agar total = 1
         $totalBobot = $this->kriterias->sum('bobot');
         $this->matrixTerbobot = array_fill(0, $jumlahAlternatif, array_fill(0, $jumlahKriteria, 0));
 
@@ -325,6 +432,11 @@ class SpkCalculationService
         }
     }
 
+    /**
+     * Menentukan solusi ideal positif (A+) dan negatif (A-)
+     * - Benefit: A+ = max, A- = min
+     * - Cost: A+ = min, A- = max
+     */
     private function hitungSolusiIdeal($jumlahKriteria)
     {
         $solusiIdeal = [
@@ -339,6 +451,7 @@ class SpkCalculationService
                 $nilaiTerbobot[] = $this->matrixTerbobot[$i][$j];
             }
 
+            // Tentukan solusi ideal berdasarkan atribut (benefit/cost)
             if ($this->kriterias[$j]->atribut == 'benefit') {
                 $solusiIdeal['positif'][$j] = max($nilaiTerbobot);
                 $solusiIdeal['negatif'][$j] = min($nilaiTerbobot);
@@ -351,6 +464,10 @@ class SpkCalculationService
         return $solusiIdeal;
     }
 
+    /**
+     * Menghitung jarak Euclidean setiap alternatif ke solusi ideal
+     * Rumus jarak: D_i = sqrt(sum((v_ij - A_j)^2))
+     */
     private function hitungJarakSolusi($jumlahAlternatif, $jumlahKriteria, $solusiIdeal)
     {
         $jarak = [
@@ -363,7 +480,9 @@ class SpkCalculationService
             $jarakNegatif = 0;
 
             for ($j = 0; $j < $jumlahKriteria; $j++) {
+                // Jarak ke solusi ideal positif
                 $jarakPositif += pow($this->matrixTerbobot[$i][$j] - $solusiIdeal['positif'][$j], 2);
+                // Jarak ke solusi ideal negatif
                 $jarakNegatif += pow($this->matrixTerbobot[$i][$j] - $solusiIdeal['negatif'][$j], 2);
             }
 
@@ -374,6 +493,11 @@ class SpkCalculationService
         return $jarak;
     }
 
+    /**
+     * Menghitung nilai preferensi (kedekatan relatif) setiap alternatif
+     * Rumus: C_i = D_i^- / (D_i^+ + D_i^-)
+     * Semakin tinggi nilai (mendekati 1), semakin baik alternatif
+     */
     private function hitungNilaiPreferensi($jumlahAlternatif, $jarak)
     {
         $nilaiPreferensi = array_fill(0, $jumlahAlternatif, 0);
@@ -390,6 +514,16 @@ class SpkCalculationService
         return $nilaiPreferensi;
     }
 
+    /**
+     * ============================================
+     * FUNGSI AKSES DATA
+     * ============================================
+     */
+
+    /**
+     * Mengambil hasil ranking SAW untuk lowongan tertentu
+     * Data diurutkan dari ranking terbaik (terkecil) ke terburuk (terbesar)
+     */
     public function getRankingSAW($lowonganId)
     {
         return HasilSAW::with(['pelamar'])
@@ -398,6 +532,10 @@ class SpkCalculationService
             ->get();
     }
 
+    /**
+     * Mengambil hasil ranking TOPSIS untuk lowongan tertentu
+     * Data diurutkan dari ranking terbaik (terkecil) ke terburuk (terbesar)
+     */
     public function getRankingTOPSIS($lowonganId)
     {
         return HasilTOPSIS::with(['pelamar'])
@@ -406,17 +544,29 @@ class SpkCalculationService
             ->get();
     }
 
+    /**
+     * ============================================
+     * FUNGSI APPROVE KANDIDAT
+     * ============================================
+     */
+
+    /**
+     * Menyetujui kandidat untuk masuk ke tahap offering
+     * Memperbarui status pelamar dan slot lowongan
+     */
     public function approveKandidat($pelamarId, $lowonganId, $metode, $catatan, $userId)
     {
         try {
             DB::beginTransaction();
 
+            // Validasi slot lowongan
             $lowongan = Lowongan::find($lowonganId);
 
             if (!$lowongan->isSlotAvailable()) {
                 return ['success' => false, 'message' => 'Slot lowongan sudah penuh'];
             }
 
+            // Ambil hasil perhitungan dari metode yang dipilih
             $hasilSAW = HasilSAW::where('pelamar_id', $pelamarId)
                 ->where('lowongan_id', $lowonganId)
                 ->first();
@@ -425,6 +575,7 @@ class SpkCalculationService
                 ->where('lowongan_id', $lowonganId)
                 ->first();
 
+            // Update status pelamar di tahapan wawancara
             $pelamarTahapan = PelamarTahapan::where('pelamar_id', $pelamarId)
                 ->where('lowongan_id', $lowonganId)
                 ->whereHas('tahapan', function ($q) {
@@ -441,6 +592,7 @@ class SpkCalculationService
                 $pelamarTahapan->approved_by = $userId;
                 $pelamarTahapan->save();
 
+                // Update status lowongan jika slot terisi penuh
                 $lowongan->updateStatusIfNeeded();
             }
 

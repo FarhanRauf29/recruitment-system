@@ -28,23 +28,39 @@ class SpkRecruitmentController extends Controller
 {
     protected $spkService;
 
+    /**
+     * Konstruktor controller
+     * Menginisialisasi service untuk perhitungan SPK
+     */
     public function __construct(SpkCalculationService $spkService)
     {
         $this->spkService = $spkService;
     }
 
+    /**
+     * Menampilkan halaman utama SPK dengan daftar lowongan yang tersedia
+     * Hanya menampilkan lowongan dengan status 'buka'
+     */
     public function index()
     {
         $lowongans = Lowongan::where('status', 'buka')->get();
         return view('admin.spk.index', compact('lowongans'));
     }
 
+    /**
+     * Menampilkan halaman manajemen kriteria SPK
+     * Menampilkan semua kriteria yang diurutkan berdasarkan kode kriteria
+     */
     public function kriteria()
     {
         $kriterias = Kriteria::orderBy('kode_kriteria')->get();
         return view('admin.spk.kriteria', compact('kriterias'));
     }
 
+    /**
+     * Menyimpan kriteria baru ke database
+     * Melakukan validasi input sebelum menyimpan
+     */
     public function storeKriteria(Request $request)
     {
         $request->validate([
@@ -58,6 +74,9 @@ class SpkRecruitmentController extends Controller
         return redirect()->route('admin.spk.kriteria')->with('success', 'Kriteria berhasil ditambahkan');
     }
 
+    /**
+     * Memperbarui data kriteria yang sudah ada
+     */
     public function updateKriteria(Request $request, $id)
     {
         $kriteria = Kriteria::findOrFail($id);
@@ -70,6 +89,9 @@ class SpkRecruitmentController extends Controller
         return redirect()->route('admin.spk.kriteria')->with('success', 'Kriteria berhasil diperbarui');
     }
 
+    /**
+     * Menghapus kriteria dari database
+     */
     public function deleteKriteria($id)
     {
         $kriteria = Kriteria::findOrFail($id);
@@ -77,6 +99,10 @@ class SpkRecruitmentController extends Controller
         return redirect()->route('admin.spk.kriteria')->with('success', 'Kriteria berhasil dihapus');
     }
 
+    /**
+     * Melakukan sinkronisasi nilai seleksi dari berbagai tahapan
+     * Mengambil nilai dari: administrasi, psikotes, MCU, dan wawancara
+     */
     public function sinkronisasiNilai($lowonganId)
     {
         $pelamars = Pelamar::whereHas('pelamarTahapan', function ($q) use ($lowonganId) {
@@ -120,6 +146,10 @@ class SpkRecruitmentController extends Controller
             ->with('success', 'Nilai penilaian berhasil disinkronisasi dari data tahapan pelamar');
     }
 
+    /**
+     * Menghitung nilai administrasi berdasarkan profil pelamar
+     * Menggabungkan penilaian dari: pendidikan, pengalaman, magang, organisasi, bahasa, dan keahlian
+     */
     private function hitungNilaiDariProfil($pelamarId)
     {
         $pendidikan = RiwayatPendidikan::where('pelamar_id', $pelamarId)->get();
@@ -140,6 +170,10 @@ class SpkRecruitmentController extends Controller
         return round($totalNilai, 2);
     }
 
+    /**
+     * Menghitung nilai dari riwayat pendidikan
+     * Semakin tinggi tingkat pendidikan, semakin tinggi nilai
+     */
     private function nilaiPendidikan($pendidikan)
     {
         $tingkatNilai = ['SD' => 40, 'SMP' => 50, 'SMA/SMK' => 60, 'D3' => 75, 'D4' => 80, 'S1' => 85, 'S2' => 100];
@@ -150,6 +184,10 @@ class SpkRecruitmentController extends Controller
         return $tingkatNilai[$tertinggi->tingkat] ?? 60;
     }
 
+    /**
+     * Menghitung nilai berdasarkan pengalaman kerja
+     * Semakin lama pengalaman, semakin tinggi nilai
+     */
     private function nilaiPengalaman($pengalaman)
     {
         if ($pengalaman->isEmpty()) return 40;
@@ -167,6 +205,9 @@ class SpkRecruitmentController extends Controller
         return 40;
     }
 
+    /**
+     * Menghitung nilai berdasarkan pengalaman magang
+     */
     private function nilaiMagang($magang)
     {
         $jumlah = $magang->count();
@@ -175,6 +216,10 @@ class SpkRecruitmentController extends Controller
         return 30;
     }
 
+    /**
+     * Menghitung nilai berdasarkan pengalaman organisasi
+     * Nilai ditentukan oleh posisi/jabatan dalam organisasi
+     */
     private function nilaiOrganisasi($organisasi)
     {
         if ($organisasi->isEmpty()) return 30;
@@ -191,6 +236,9 @@ class SpkRecruitmentController extends Controller
         return $nilaiTertinggi > 0 ? $nilaiTertinggi : 70;
     }
 
+    /**
+     * Menghitung nilai berdasarkan kemampuan bahasa
+     */
     private function nilaiBahasa($bahasa)
     {
         $jumlah = $bahasa->count();
@@ -200,6 +248,9 @@ class SpkRecruitmentController extends Controller
         return 30;
     }
 
+    /**
+     * Menghitung nilai berdasarkan keahlian yang dimiliki
+     */
     private function nilaiKeahlian($keahlian)
     {
         $jumlah = $keahlian->count();
@@ -209,6 +260,10 @@ class SpkRecruitmentController extends Controller
         return 40;
     }
 
+    /**
+     * Menyinkronkan nilai administrasi dari profil pelamar
+     * Menghitung nilai berdasarkan data profil yang telah diisi
+     */
     private function sinkronNilaiAdministrasi($pelamarId, $lowonganId, $kriteriaId)
     {
         $nilaiDariProfil = $this->hitungNilaiDariProfil($pelamarId);
@@ -244,6 +299,9 @@ class SpkRecruitmentController extends Controller
         );
     }
 
+    /**
+     * Menyinkronkan nilai psikotes dari hasil tes
+     */
     private function sinkronNilaiPsikotes($pelamarId, $lowonganId, $kriteriaId)
     {
         $hasilPsikotes = HasilPsikotes::where('pelamar_id', $pelamarId)->where('lowongan_id', $lowonganId)->latest()->first();
@@ -259,6 +317,9 @@ class SpkRecruitmentController extends Controller
         );
     }
 
+    /**
+     * Menyinkronkan nilai MCU dari hasil pemeriksaan kesehatan
+     */
     private function sinkronNilaiMCU($pelamarId, $lowonganId, $kriteriaId)
     {
         $mcu = MCU::where('pelamar_id', $pelamarId)->where('lowongan_id', $lowonganId)->latest()->first();
@@ -288,6 +349,9 @@ class SpkRecruitmentController extends Controller
         );
     }
 
+    /**
+     * Menyinkronkan nilai wawancara dari hasil wawancara
+     */
     private function sinkronNilaiWawancara($pelamarId, $lowonganId, $kriteriaId)
     {
         $wawancara = Wawancara::where('pelamar_id', $pelamarId)->where('lowongan_id', $lowonganId)->latest()->first();
@@ -320,6 +384,10 @@ class SpkRecruitmentController extends Controller
         );
     }
 
+    /**
+     * Menampilkan halaman penilaian kandidat untuk lowongan tertentu
+     * Melakukan sinkronisasi nilai terlebih dahulu sebelum menampilkan
+     */
     public function penilaian($lowonganId)
     {
         $this->sinkronisasiNilai($lowonganId);
@@ -342,6 +410,10 @@ class SpkRecruitmentController extends Controller
         return view('admin.spk.penilaian', compact('lowongan', 'pelamars', 'kriterias', 'penilaian'));
     }
 
+    /**
+     * Menyimpan penilaian kandidat yang diinput manual oleh admin
+     * Menggunakan transaction untuk menjaga integritas data
+     */
     public function storePenilaian(Request $request, $lowonganId)
     {
         $request->validate(['nilai' => 'required|array', 'nilai.*.*' => 'nullable|numeric|min:0|max:100']);
@@ -365,6 +437,10 @@ class SpkRecruitmentController extends Controller
         }
     }
 
+    /**
+     * Menjalankan perhitungan metode SAW untuk lowongan tertentu
+     * Memanggil service SpkCalculationService untuk melakukan perhitungan
+     */
     public function hitungSAW($lowonganId)
     {
         $result = $this->spkService->hitungSAW($lowonganId);
@@ -374,6 +450,10 @@ class SpkRecruitmentController extends Controller
         return redirect()->back()->with('error', $result['message']);
     }
 
+    /**
+     * Menjalankan perhitungan metode TOPSIS untuk lowongan tertentu
+     * Memanggil service SpkCalculationService untuk melakukan perhitungan
+     */
     public function hitungTOPSIS($lowonganId)
     {
         $result = $this->spkService->hitungTOPSIS($lowonganId);
@@ -383,6 +463,10 @@ class SpkRecruitmentController extends Controller
         return redirect()->back()->with('error', $result['message']);
     }
 
+    /**
+     * Menampilkan halaman hasil perhitungan SPK
+     * Menampilkan hasil SAW dan TOPSIS secara berdampingan
+     */
     public function hasil($lowonganId)
     {
         $lowongan = Lowongan::findOrFail($lowonganId);
@@ -391,18 +475,29 @@ class SpkRecruitmentController extends Controller
         return view('admin.spk.hasil', compact('lowongan', 'hasilSAW', 'hasilTOPSIS'));
     }
 
+    /**
+     * Menampilkan detail perhitungan SAW untuk kandidat tertentu
+     */
     public function detailSAW($lowonganId, $pelamarId)
     {
         $hasil = HasilSAW::with(['pelamar'])->where('lowongan_id', $lowonganId)->where('pelamar_id', $pelamarId)->firstOrFail();
         return view('admin.spk.detail-saw', compact('hasil'));
     }
 
+    /**
+     * Menampilkan detail perhitungan TOPSIS untuk kandidat tertentu
+     */
     public function detailTOPSIS($lowonganId, $pelamarId)
     {
         $hasil = HasilTOPSIS::with(['pelamar'])->where('lowongan_id', $lowonganId)->where('pelamar_id', $pelamarId)->firstOrFail();
         return view('admin.spk.detail-topsis', compact('hasil'));
     }
 
+    /**
+     * Menyetujui (approve) kandidat untuk tahap offering
+     * Memilih metode perhitungan yang digunakan (SAW atau TOPSIS)
+     * Update status pelamar dan slot lowongan
+     */
     public function approve(Request $request, $lowonganId, $pelamarId)
     {
         $request->validate([
@@ -469,6 +564,10 @@ class SpkRecruitmentController extends Controller
         }
     }
 
+    /**
+     * Menampilkan halaman offering untuk lowongan tertentu
+     * Menampilkan kandidat yang sudah di-approve
+     */
     public function offering($lowonganId)
     {
         $lowongan = Lowongan::findOrFail($lowonganId);
@@ -479,6 +578,12 @@ class SpkRecruitmentController extends Controller
         return view('admin.spk.offering', compact('lowongan', 'kandidatOffering'));
     }
 
+    /**
+     * Menampilkan hasil SPK untuk pelamar yang sedang login
+     * Menampilkan hasil SAW dan TOPSIS terbaru
+     *
+     * @return \Illuminate\View\View
+     */
     public function pelamarHasil()
     {
         $user = Auth::user();
@@ -492,6 +597,11 @@ class SpkRecruitmentController extends Controller
         return view('pelamar.spk.hasil', compact('hasilSAW', 'hasilTOPSIS', 'statusSPK'));
     }
 
+    /**
+     * Mengekspor hasil ranking ke file Excel
+     * Mendukung export untuk metode SAW dan TOPSIS
+     * Menghasilkan file dengan format yang rapi dan profesional
+     */
     public function exportExcel($lowonganId, $metode)
     {
         try {
@@ -656,6 +766,10 @@ class SpkRecruitmentController extends Controller
         }
     }
 
+    /**
+     * Mengekspor data penilaian kandidat ke file Excel
+     * Menampilkan semua nilai per kriteria untuk setiap kandidat
+     */
     public function exportPenilaian($lowonganId)
     {
         $lowongan = Lowongan::findOrFail($lowonganId);
